@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Holographic orb — motion reference</title>
+<style>
+  :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; background: #10141c; color: #e5edf6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px; }
+  main { width: min(100%, 780px); margin: auto; }
+  h1 { margin: 0 0 14px; font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+  #stage { position: relative; overflow: hidden; border: 1px solid #ffffff16; border-radius: 14px; }
+  #stage[data-background="dark"] { background: radial-gradient(ellipse at center, #101f33, #03070e 75%); }
+  #stage[data-background="light"] { background: #e7edf3; }
+  #stage[data-background="checker"] { background: conic-gradient(#6d7784 25%, #bac3d0 0 50%, #6d7784 0 75%, #bac3d0 0) 0 0 / 32px 32px; }
+  canvas { display: block; width: 100%; aspect-ratio: 5 / 3; }
+  #state-label { position: absolute; bottom: 6%; left: 0; right: 0; text-align: center; color: #a3cde7; font: 12px ui-monospace, monospace; letter-spacing: .44em; pointer-events: none; }
+  #stage:not([data-background="dark"]) #state-label { color: #23364c; }
+  .controls { display: grid; gap: 16px; margin-top: 18px; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  .sliders { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 16px; }
+  .slider label { display: flex; justify-content: space-between; font-size: 13px; color: #b3c3d6; margin-bottom: 7px; }
+  output { color: #e5edf6; font-variant-numeric: tabular-nums; }
+  input[type="range"] { display: block; width: 100%; accent-color: #69d4ff; }
+  button, select { font: inherit; padding: 8px 12px; border-radius: 7px; border: 1px solid #344051; background: #1d2633; color: #e5edf6; cursor: pointer; }
+  button:hover, select:hover { border-color: #69d4ff; }
+  button[aria-pressed="true"] { color: #d4f5ff; border-color: #4cacd2; background: #16445b; }
+  .modes { display: flex; flex-wrap: wrap; gap: 5px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .caption { color: #91a3b9; font-size: 13px; margin: 18px 0 0; line-height: 1.6; }
+  @media (max-width: 500px) { body { padding: 12px; } .sliders { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Holographic orb</h1>
+  <div id="stage" data-background="dark">
+    <canvas id="orb" width="600" height="360" role="img" aria-label="An animated sphere of luminous particles and rotating energy streams"></canvas>
+    <span id="state-label">IDLE</span>
+  </div>
+  <div class="controls">
+    <div class="row">
+      <div class="modes" id="modes" role="group" aria-label="Visualization state">
+        <button type="button" data-mode="Idle" aria-pressed="true">Idle</button>
+        <button type="button" data-mode="Listening" aria-pressed="false">Listening</button>
+        <button type="button" data-mode="Thinking" aria-pressed="false">Thinking</button>
+        <button type="button" data-mode="Speaking" aria-pressed="false">Speaking</button>
+      </div>
+      <div class="actions">
+        <label for="background">Background</label>
+        <select id="background"><option value="dark">Dark</option><option value="light">Light</option><option value="checker">Checker</option></select>
+        <button type="button" id="pause">Pause</button>
+        <button type="button" id="reset">Reset</button>
+      </div>
+    </div>
+    <div class="sliders">
+      <div class="slider"><label for="rotation">Rotation multiplier <output id="rotation-value">1.0×</output></label><input type="range" id="rotation" min="0" max="4" step="0.1" value="1"></div>
+      <div class="slider"><label for="breathing">Breathing multiplier <output id="breathing-value">1.0×</output></label><input type="range" id="breathing" min="0" max="3" step="0.1" value="1"></div>
+      <div class="slider"><label for="streams">Stream opacity <output id="streams-value">0.30</output></label><input type="range" id="streams" min="0" max="0.6" step="0.01" value="0.3"></div>
+    </div>
+  </div>
+  <p class="caption">Standalone animation reference with 650 stable particles and five flowing curves. The background and controls are preview-only; the canvas itself is transparent. No external dependencies.</p>
+</main>
+<script>
+"use strict";
+
+// This is the original holographic style: a deliberately sparse spherical
+// shell with smooth angular motion, rather than a dense turbulent cloud.
+// All coordinates are in a 600 x 360 virtual canvas, as in the first demo.
+const W = 600, H = 360, CX = 300, CY = 170;
+const TAU = Math.PI * 2;
+const BASE_RADIUS = 85;
+const PARTICLE_COUNT = 650;
+const STREAM_COUNT = 5;
+const canvas = document.getElementById("orb");
+const ctx = canvas.getContext("2d", { alpha: true });
+if (!ctx) throw new Error("Canvas 2D is required.");
+
+// Seed once so the layout is reproducible. Never randomize positions each frame.
+function createParticles(count, seed = 78) {
+  let state = seed;
+  function random() {
+    state = state * 16807 % 2147483647;
+    return state / 2147483647;
+  }
+  return Array.from({ length: count }, () => ({
+    azimuth: random() * TAU,
+    z: random() * 2 - 1,
+    sizeSeed: random(),
+    colorSeed: random()
+  }));
+}
+const particles = createParticles(PARTICLE_COUNT);
+
+const profiles = {
+  Idle:      { speed: 0.4, hue: 195, pulse: t => 3 * Math.sin(t * 2) },
+  Listening: { speed: 0.4, hue: 165, pulse: t => 7 * Math.sin(t * 5) },
+  Thinking:  { speed: 2.8, hue: 275, pulse: t => 3 * Math.sin(t * 2) },
+  Speaking:  { speed: 1.4, hue: 195, pulse: t => 10 * Math.sin(t * 12) + 5 * Math.sin(t * 21) }
+};
+let mode = "Idle";
+let rotation = 1, breathing = 1, streamOpacity = 0.3;
+let paused = false, lastTimestamp = null, time = 0, angularPhase = 0, streamPhase = 0;
+
+function render() {
+  const profile = profiles[mode];
+  const hue = profile.hue;
+  const radius = BASE_RADIUS + breathing * profile.pulse(time);
+
+  // Additive blending is a preview of light accumulation, not a black background.
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = "lighter";
+
+  // Broad, low-alpha atmosphere, deliberately not a solid filled disk.
+  const atmosphere = ctx.createRadialGradient(CX, CY, 0, CX, CY, 135);
+  atmosphere.addColorStop(0, "hsla(" + hue + ",100%,70%,.24)");
+  atmosphere.addColorStop(0.5, "hsla(" + hue + ",100%,50%,.08)");
+  atmosphere.addColorStop(1, "transparent");
+  ctx.fillStyle = atmosphere;
+  ctx.fillRect(CX - 150, CY - 150, 300, 300);
+
+  for (const p of particles) {
+    const a = p.azimuth + angularPhase * (0.4 + p.sizeSeed * 0.4);
+    const z = p.z;
+    const ringRadius = Math.sqrt(1 - z * z);
+    // Unit sphere coordinates. z is the vertical axis; depth is the camera axis.
+    const x = Math.cos(a) * ringRadius;
+    const y = z;
+    const depth = Math.sin(a) * ringRadius;
+
+    // One shared radius makes the entire formation breathe.
+    // A small continuous spatial wave creates organic variation.
+    const r = radius + 5 * Math.sin(a * 5 + time * 3 + z * 7);
+    const px = CX + x * r, py = CY + y * r;
+    const opacity = 0.18 + (depth + 1) * 0.36;
+    const pointRadius = 0.6 + p.sizeSeed * 1.7;
+    ctx.fillStyle = "hsla(" + (hue + p.colorSeed * 35) +
+      ",100%," + (55 + p.colorSeed * 40) + "%," + opacity + ")";
+    ctx.beginPath();
+    ctx.arc(px, py, pointRadius, 0, TAU);
+    ctx.fill();
+  }
+
+  // Five independently tilted, gently deforming projected curves.
+  // These give the eye recognizable orientation cues even on a symmetric sphere.
+  for (let j = 0; j < STREAM_COUNT; j++) {
+    ctx.beginPath();
+    for (let i = 0; i <= 180; i++) {
+      const a = i / 180 * TAU;
+      const r = radius + 7 * Math.sin(a * 3 + angularPhase + j)
+        + 5 * Math.cos(a * 7 - time + j);
+      const x = r * Math.cos(a);
+      const y = r * Math.sin(a) * (0.35 + j * 0.14);
+      const tilt = j * 0.75 + streamPhase;
+      const px = CX + x * Math.cos(tilt) - y * Math.sin(tilt);
+      const py = CY + x * Math.sin(tilt) + y * Math.cos(tilt);
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    }
+    ctx.strokeStyle = "hsla(" + hue + ",100%,75%," + streamOpacity + ")";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  ctx.globalCompositeOperation = "source-over";
+}
+
+function frame(timestamp) {
+  // Time-based animation, independent of refresh rate. Clamp resumed frames
+  // so background tabs and pause/resume don't produce visible jumps.
+  const dt = lastTimestamp === null ? 0 : Math.min(0.05, (timestamp - lastTimestamp) / 1000);
+  lastTimestamp = timestamp;
+  if (!paused) {
+    time += dt;
+    angularPhase += dt * profiles[mode].speed * rotation;
+    streamPhase += dt * 0.12 * rotation;
+    render();
+  }
+  requestAnimationFrame(frame);
+}
+
+function resize() {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(rect.width * dpr));
+  canvas.height = Math.max(1, Math.round(rect.height * dpr));
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+  render();
+}
+
+const modes = [...document.querySelectorAll("[data-mode]")];
+function setMode(next) {
+  mode = next;
+  document.getElementById("state-label").textContent = next.toUpperCase();
+  for (const button of modes) button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
+  render();
+}
+for (const button of modes) button.addEventListener("click", () => setMode(button.dataset.mode));
+
+function bindSlider(id, setter, formatter) {
+  const input = document.getElementById(id);
+  const output = document.getElementById(id + "-value");
+  const update = () => {
+    const value = Number(input.value);
+    setter(value);
+    output.value = formatter(value);
+    render();
+  };
+  input.addEventListener("input", update);
+  return update;
+}
+const updateRotation = bindSlider("rotation", n => { rotation = n; }, n => n.toFixed(1) + "×");
+const updateBreathing = bindSlider("breathing", n => { breathing = n; }, n => n.toFixed(1) + "×");
+const updateStreams = bindSlider("streams", n => { streamOpacity = n; }, n => n.toFixed(2));
+
+const backgroundSelect = document.getElementById("background");
+const stage = document.getElementById("stage");
+backgroundSelect.addEventListener("change", () => { stage.dataset.background = backgroundSelect.value; });
+const pauseButton = document.getElementById("pause");
+function setPaused(value) {
+  paused = value;
+  pauseButton.textContent = paused ? "Resume" : "Pause";
+}
+pauseButton.addEventListener("click", () => setPaused(!paused));
+
+document.getElementById("reset").addEventListener("click", () => {
+  time = 0;
+  angularPhase = 0;
+  streamPhase = 0;
+  document.getElementById("rotation").value = "1";
+  document.getElementById("breathing").value = "1";
+  document.getElementById("streams").value = "0.3";
+  backgroundSelect.value = "dark";
+  stage.dataset.background = "dark";
+  updateRotation();
+  updateBreathing();
+  updateStreams();
+  setMode("Idle");
+  setPaused(false);
+});
+
+resize();
+new ResizeObserver(resize).observe(canvas);
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
