@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orb → Holographic avatar</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,-apple-system,sans-serif;background:#10151e;color:#e6eef8}
+*{box-sizing:border-box}body{margin:0;padding:24px}main{width:min(100%,850px);margin:auto}
+h1{font-size:20px;letter-spacing:-.025em;font-weight:600;margin:0 0 14px}
+#stage{position:relative;border-radius:14px;overflow:hidden;border:1px solid #ffffff16}
+#stage[data-background=dark]{background:radial-gradient(ellipse at 50% 48%,#102338,#03070d 76%)}
+#stage[data-background=light]{background:#cfdbe5}#stage[data-background=checker]{background:conic-gradient(#8b97a7 25%,#c9d1da 0 50%,#8b97a7 0 75%,#c9d1da 0) 0 0/28px 28px}
+canvas{display:block;width:100%;aspect-ratio:720/460}
+#status{position:absolute;bottom:5%;left:0;right:0;text-align:center;pointer-events:none;font:12px ui-monospace,monospace;letter-spacing:.3em;color:#a5d4f1}
+#stage:not([data-background=dark]) #status{color:#34495e}
+.controls{display:grid;gap:14px;margin-top:18px}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
+.group{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+button,select{font:inherit;border-radius:7px;border:1px solid #39495d;padding:9px 12px;background:#1b2634;color:#ecf4ff;cursor:pointer}
+button:hover,select:hover{border-color:#73d8ff}.primary{background:#16475f;border-color:#4795b7}
+.slider{display:grid;gap:6px}.slider label{display:flex;justify-content:space-between;color:#b7c8dc;font-size:13px}input[type=range]{width:100%;accent-color:#6ed1ff}output{font-variant-numeric:tabular-nums}
+.caption{font-size:13px;line-height:1.55;color:#94a8c0;margin:14px 0 0}
+@media(max-width:550px){body{padding:12px}.row{align-items:flex-start}}
+</style>
+</head>
+<body>
+<main>
+<h1>Holographic shape morph</h1>
+<div id="stage" data-background="dark">
+<canvas id="orb" width="720" height="460" role="img" aria-label="Animated particles morphing from an energy sphere into a holographic female face"></canvas>
+<div id="status">ORB</div>
+</div>
+<div class="controls">
+  <div class="row">
+    <div class="group"><button id="formOrb">Form orb</button><button id="formFace" class="primary">Form face</button><button id="pause">Pause</button></div>
+    <div class="group"><label for="background">Background</label><select id="background"><option value="dark">Dark</option><option value="light">Light</option><option value="checker">Checker</option></select></div>
+  </div>
+  <div class="slider"><label for="progress"><span>Shape transition</span><output id="progressValue">0%</output></label><input type="range" id="progress" min="0" max="1000" value="0"></div>
+  <div class="slider"><label for="yaw"><span>Head angle</span><output id="yawValue">0°</output></label><input type="range" id="yaw" min="-20" max="20" step="1" value="0"></div>
+</div>
+<p class="caption">A fixed particle pool morphs between an animated sphere and an original facial point-cloud relief. Drag the transition slider to inspect any stage. The face has approximate depth and supports modest head rotation; it is not a rigged, 360° head mesh.</p>
+</main>
+<script src="face-targets.js"></script>
+<script>
+"use strict";
+const W=720,H=460,CX=360,CY=213,TAU=Math.PI*2;
+const ORB_RADIUS=95,FACE_HALF_HEIGHT=158,PRIMARY_COUNT=650;
+const canvas=document.getElementById("orb"),ctx=canvas.getContext("2d",{alpha:true});
+if(!ctx)throw new Error("Canvas 2D is required.");
+if(typeof FACE_TARGETS==="undefined")throw new Error("Missing face-targets.js; keep it beside this HTML file.");
+
+let seed=78;
+function rnd(){seed=seed*16807%2147483647;return seed/2147483647;}
+const clamp=(x,a,b)=>Math.min(b,Math.max(a,x)), smooth=x=>x*x*(3-2*x);
+const mix=(a,b,t)=>a+(b-a)*t;
+
+// Shuffle the target list deterministically. Every particle owns a single
+// identity and target; the primary 650 are distributed throughout the face.
+const targets=FACE_TARGETS.slice();
+for(let i=targets.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[targets[i],targets[j]]=[targets[j],targets[i]];}
+seed=78;
+const particles=targets.map((face,i)=>({id:i,primary:i<PRIMARY_COUNT,
+  azimuth:rnd()*TAU,z:rnd()*2-1,size:rnd(),color:rnd(),face}));
+
+let time=0,last=null,angle=0,amount=0,velocity=0,target=0,paused=false,headYaw=0;
+
+function draw(){
+  const m=smooth(clamp(amount,0,1)),rot=angle;
+  const R=ORB_RADIUS+3.3*Math.sin(time*2);
+  const faceYaw=(headYaw*Math.PI/180)+.075*Math.sin(time*.8);
+  const yawCos=Math.cos(faceYaw),yawSin=Math.sin(faceYaw);
+  // Fixed contrast choice for the preview; a native app should expose this as a preset.
+  const lightBackground=document.getElementById("background").value==="light";
+  ctx.clearRect(0,0,W,H);
+  ctx.globalCompositeOperation=lightBackground?"source-over":"lighter";
+
+  // Same restrained holographic atmosphere as the approved orb.
+  const halo=ctx.createRadialGradient(CX,CY,0,CX,CY,140);
+  halo.addColorStop(0,"rgba(70,173,255,"+(.20*(1-m))+")");
+  halo.addColorStop(.5,"rgba(34,139,255,"+(.065*(1-m))+")");
+  halo.addColorStop(1,"rgba(34,139,255,0)");
+  ctx.fillStyle=halo;ctx.fillRect(CX-150,CY-150,300,300);
+
+  for(const p of particles){
+    if(!p.primary&&m<.006)continue; // reserve detail particles at idle
+    const a=p.azimuth+rot*(.4+.4*p.size),z=p.z,q=Math.sqrt(1-z*z);
+    const radial=R+5.6*Math.sin(a*5+time*3+z*7);
+    const ox=Math.cos(a)*q*radial,oy=z*radial,od=Math.sin(a)*q;
+    // Normalized frontal relief: x/y from the original generated portrait,
+    // depth from a row-wise curved relief and anatomical feature functions.
+    const [nx,ny,nz,luma]=p.face;
+    let fx=nx*FACE_HALF_HEIGHT,fy=ny*FACE_HALF_HEIGHT,fz=nz*FACE_HALF_HEIGHT;
+    const rx=fx*yawCos+fz*yawSin,depth=-fx*yawSin+fz*yawCos;
+    // A slight perspective cue supports a modest yaw around the center.
+    const perspective=640/(640-depth);
+    fx=(rx-25*yawSin)*perspective;fy=fy*perspective;
+    // Stable curved transition trajectory, zero deformation at endpoints.
+    const arc=Math.sin(Math.PI*m)*(14+18*p.size);
+    const px=CX+mix(ox,fx,m)+arc*Math.sin(a+time*.8);
+    const py=CY+mix(oy,fy,m)+arc*Math.cos(a*.67-time*.7);
+    // Activate a dense secondary population smoothly. It exists from the
+    // start in the same pool, but is virtually invisible in the idle orb.
+    const orbAlpha=p.primary?.18+(od+1)*.36:0;
+    const orbPoint=p.primary?.6+1.7*p.size:.28;
+    // Preserve subtle midtone facial detail; highlight small iris/catchlight
+    // regions to avoid losing the eye anatomy at desktop size.
+    const eyeX=nx<0?-.226:.232;
+    const eyeDistance=Math.hypot(nx-eyeX,ny+.16);
+    const irisRim=.58*Math.exp(-(((eyeDistance-.039)/.010)**2));
+    const eyeGlint=.96*Math.exp(-(((nx-eyeX+.011)/.013)**2+((ny+.174)/.013)**2));
+    const tone=Math.max(clamp((luma-.055)/.78,0,1),irisRim,eyeGlint);
+    const luminance=Math.pow(tone,1.12);
+    const shimmer=.96+.04*Math.sin(time*2+p.color*TAU);
+    const faceAlpha=(lightBackground?(.28+.37*(1-luminance)):(.05+.79*luminance))*shimmer;
+    const facePoint=lightBackground?.49+.27*(1-luminance)+.18*p.size:.34+.59*luminance+.20*p.size;
+    const alpha=mix(orbAlpha,faceAlpha,m);
+    const radius=mix(orbPoint,facePoint,m);
+    if(alpha<.006)continue;
+    const hue=mix(195+35*p.color,193+19*p.color,m);
+    const light=lightBackground?mix(38+25*p.color,18+57*luminance,m):mix(55+40*p.color,59+36*luminance,m);
+    ctx.fillStyle="hsla("+hue+",100%,"+light+"%,"+alpha+")";
+    ctx.beginPath();ctx.arc(px,py,radius,0,TAU);ctx.fill();
+  }
+
+  // The five existing streams recede as the face forms. The actual face
+  // is composed exclusively of points; no flat portrait is drawn.
+  if(m<.995)for(let j=0;j<5;j++){
+    ctx.beginPath();
+    for(let i=0;i<=180;i++){
+      const a=i/180*TAU,r=R+7*Math.sin(3*a+angle+j)+5*Math.cos(7*a-time+j);
+      const x=r*Math.cos(a),y=r*Math.sin(a)*(.35+.14*j),tilt=.75*j+time*.12;
+      const px=CX+x*Math.cos(tilt)-y*Math.sin(tilt),py=CY+x*Math.sin(tilt)+y*Math.cos(tilt);
+      if(i===0)ctx.moveTo(px,py);else ctx.lineTo(px,py);
+    }
+    ctx.strokeStyle="rgba(102,199,255,"+(.30*(1-m)*(1-m))+")";
+    ctx.lineWidth=1;ctx.stroke();
+  }
+  ctx.globalCompositeOperation="source-over";
+  // Expose the display state without forcing a readback from the canvas.
+  document.getElementById("progress").value=String(Math.round(amount*1000));
+  document.getElementById("progressValue").value=Math.round(amount*100)+"%";
+  document.getElementById("status").textContent=amount<.015?"ORB":amount>.985?"AVATAR":"TRANSFORMING";
+}
+function frame(ts){
+  const dt=last===null?0:Math.min(.05,(ts-last)/1000);last=ts;
+  if(!paused){
+    time+=dt;angle+=dt*.4;
+    // Critically damped scalar spring; interruptions preserve velocity and
+    // continue smoothly toward the new destination instead of snapping.
+    const step=Math.min(dt,.016);
+    let remaining=dt;
+    while(remaining>0 && step>0){const h=Math.min(step,remaining);velocity+=(12.25*(target-amount)-7*velocity)*h;amount+=velocity*h;remaining-=h;}
+    if(amount<0){amount=0;velocity=Math.max(0,velocity);}
+    if(amount>1){amount=1;velocity=Math.min(0,velocity);}
+    if(Math.abs(target-amount)<.0005&&Math.abs(velocity)<.001){amount=target;velocity=0;}
+    draw();
+  }
+  requestAnimationFrame(frame);
+}
+function resize(){
+  const r=canvas.getBoundingClientRect(),dpr=window.devicePixelRatio||1;
+  canvas.width=Math.max(1,Math.round(r.width*dpr));canvas.height=Math.max(1,Math.round(r.height*dpr));
+  ctx.setTransform(canvas.width/W,0,0,canvas.height/H,0,0);draw();
+}
+const pauseButton=document.getElementById("pause");
+function setPaused(p){paused=p;pauseButton.textContent=p?"Resume":"Pause";}
+function form(next){target=next;setPaused(false);}
+document.getElementById("formOrb").addEventListener("click",()=>form(0));
+document.getElementById("formFace").addEventListener("click",()=>form(1));
+pauseButton.addEventListener("click",()=>setPaused(!paused));
+document.getElementById("progress").addEventListener("input",e=>{
+  amount=target=Number(e.target.value)/1000;velocity=0;draw();
+});
+document.getElementById("yaw").addEventListener("input",e=>{
+  headYaw=Number(e.target.value);document.getElementById("yawValue").value=headYaw+"°";draw();
+});
+document.getElementById("background").addEventListener("change",e=>{document.getElementById("stage").dataset.background=e.target.value;draw();});
+resize();new ResizeObserver(resize).observe(canvas);requestAnimationFrame(frame);
+</script>
+</body>
+</html>
