@@ -45,3 +45,49 @@ These are raster captures of the prototype, not concept art. Watch the animation
 The reference remains a shallow portrait-derived facial relief, not a 360-degree anatomically rigged mesh. Mouth and eyelid deformation is procedural and intentionally stylized; jaw geometry, true lips, teeth, tongue, eyeballs and skin are approximations. The timing is aligned to synthesized phones, but exact human articulation and the visually rendered pose still need refinement. A production avatar should sample fixed locations on a properly rigged head mesh and animate them using blend-shape weights; the timing/controller interface can remain the same.
 
 No live AI, microphone, wake word, or cloud TTS integration is added in this milestone. The numeric checks and a raster-canvas smoke test exercised audio-clock-driven pose selection, silence/stop, manual visemes, smile, blink, pause/resume, transparent corners and shape independence. Browser audio playback and real Metal runtime performance still need to be checked on the target Mac.
+
+## Audition Kokoro voices on Apple Silicon
+
+[Kokoro-82M](https://github.com/hexgrad/kokoro) is a local open-weight speech
+model. No paid TTS service or API key is needed. First run downloads the model,
+voice weights, and language dependencies. The official Python library is used
+here for an audition, not yet embedded in the Swift app.
+
+From this directory (Python 3.10–3.13, ideally 3.11/3.12):
+
+```bash
+python3 -m venv .venv-kokoro
+source .venv-kokoro/bin/activate
+python -m pip install --upgrade pip
+python -m pip install "kokoro==0.9.4" soundfile
+python generate-kokoro.py
+open face-animation.html
+```
+
+The first generation can take a while. If eSpeak is missing, install it using
+`brew install espeak-ng`. CPU is the default for reliability; optionally try
+`PYTORCH_ENABLE_MPS_FALLBACK=1 python generate-kokoro.py --device mps` on Apple Silicon.
+
+1. Click **Load Kokoro voices…**, open the local `kokoro-generated` folder,
+   and select all five `.voice.json` files.
+2. Switch voices via the **Voice** dropdown, then click **Speak sample**.
+   Heart, Bella, Nicole and Nova are American voices; Emma is British.
+3. The individual WAV files can also be played directly in Finder.
+
+To generate a single voice with arbitrary text:
+```bash
+python generate-kokoro.py --voices af_heart --text "Good evening, David. What can I do for you?"
+```
+
+Every pack embeds the same generated WAV and a contiguous timing sequence
+created from Kokoro's predicted phoneme durations (including boundary tokens).
+The existing rig reuses its ARPABET-based viseme mapping after approximate
+IPA conversion; audio playback time still drives animation. These timings
+are **model-predicted approximations**, not forced acoustic alignment. Real
+voice quality and mouth synchronization need listening/visual verification on
+the Mac. No model or generated voice samples are checked into Git.
+
+For production, keep the speech provider separate from the Metal renderer:
+text + voice ID -> audio + timed visemes -> playback clock -> face rig.
+Once the voice is selected and actual quality validated, a persistent local
+worker or native implementation can avoid reloading the model per utterance.

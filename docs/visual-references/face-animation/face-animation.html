@@ -39,7 +39,12 @@ button:hover,select:hover{border-color:#73d8ff}.primary{background:#16475f;borde
     <div class="group"><button id="playSpeech" class="primary">Speak sample</button><button id="silentSpeech">Silent preview</button><button id="stopSpeech">Stop</button></div>
     <div class="group"><label class="check"><input type="checkbox" id="autoBlink" checked> Auto blink</label><button id="blink">Blink</button></div>
   </div>
-  <div class="speech-status"><span>“Hello. I am here. How can I help you today?”</span><strong id="speechStatus" role="status">READY</strong><span id="phoneStatus">—</span></div>
+  <div class="row">
+    <div class="group"><label for="voiceChoice">Voice</label><select id="voiceChoice"><option value="legacy">Flite · original test</option></select>
+    <button id="importVoice">Load Kokoro voices…</button><input id="voiceFiles" type="file" accept=".json,application/json" multiple hidden></div>
+  </div>
+  <div class="speech-status"><span id="voiceNotice" role="status">Generate Kokoro voice packs locally to audition them.</span></div>
+  <div class="speech-status"><span id="transcript">“Hello. I am here. How can I help you today?”</span><strong id="speechStatus" role="status">READY</strong><span id="phoneStatus">—</span></div>
   <audio id="voice" preload="auto" src="voice-sample.wav"></audio>
   <div class="row">
     <div class="group"><label for="viseme">Mouth pose</label>
@@ -56,7 +61,7 @@ button:hover,select:hover{border-color:#73d8ff}.primary{background:#16475f;borde
   <div class="slider"><label for="progress"><span>Shape transition</span><output id="progressValue">100%</output></label><input type="range" id="progress" min="0" max="1000" value="1000"></div>
   <div class="slider"><label for="yaw"><span>Head angle</span><output id="yawValue">0°</output></label><input type="range" id="yaw" min="-20" max="20" step="1" value="0"></div>
 </div>
-<p class="caption">The sample voice is a local synthetic recording with matching measured phoneme timings. Viseme shapes, eyelids and jaw are a procedural relief approximation. You can morph the orb while the speech animation continues; no network or microphone is required.</p>
+<p class="caption">The original sample uses measured phoneme timings; loaded Kokoro voices use approximate model-predicted timings. Viseme shapes, eyelids and jaw are a procedural relief approximation. You can morph the orb while the speech animation continues; no network or microphone is required.</p>
 </main>
 <script src="../face-morph/face-targets.js"></script>
 <script src="face-rig.js"></script>
@@ -90,7 +95,75 @@ let speechMode="manual",speechTime=0,manualViseme="REST";
 let facialPose={...FACE_RIG.VISEMES.REST},lastPoseTarget=FACE_RIG.VISEMES.REST,smile=0,smileTarget=0,intensity=.85;
 let blinkStart=-1,nextBlink=2.3,blink=0,blinkSeed=1441;
 function blinkDelay(){blinkSeed=blinkSeed*16807%2147483647;return 2.1+3.8*(blinkSeed/2147483647);}
-const speechEnd=SPEECH_SAMPLE.segments.at(-1).end;
+let speechSample=SPEECH_SAMPLE;
+let speechEnd=speechSample.segments.at(-1).end;
+const voicePacks=new Map();
+let voiceURL=null;
+
+function validateVoicePack(pack){
+  if(pack.schemaVersion!==1||pack.provider!=="Kokoro-82M"||
+     typeof pack.voice!=="string"||typeof pack.text!=="string"||
+     typeof pack.audioBase64!=="string"||!Array.isArray(pack.segments)||!pack.segments.length||
+     !Number.isFinite(pack.duration)||pack.duration<=0)throw new Error("Invalid Kokoro voice pack.");
+  let end=0;
+  for(const seg of pack.segments){
+    if(!Number.isFinite(seg.start)||!Number.isFinite(seg.end)||typeof seg.phone!=="string"||
+       Math.abs(seg.start-end)>.002||seg.end<=seg.start)throw new Error("Invalid timing sequence.");
+    end=seg.end;
+  }
+  if(Math.abs(end-pack.duration)>.002)throw new Error("Timing duration mismatch.");
+  const bytes=Uint8Array.from(atob(pack.audioBase64),c=>c.charCodeAt(0));
+  if(bytes.length<44||String.fromCharCode(...bytes.slice(0,4))!=="RIFF"||
+     String.fromCharCode(...bytes.slice(8,12))!=="WAVE")throw new Error("Invalid WAV audio.");
+  const view=new DataView(bytes.buffer);
+  // The local generator writes mono PCM16 at 24 kHz with a standard 44-byte header.
+  if(view.getUint16(20,true)!==1||view.getUint16(22,true)!==1||
+     view.getUint32(24,true)!==24000||view.getUint16(34,true)!==16||
+     String.fromCharCode(...bytes.slice(36,40))!=="data"||
+     view.getUint32(40,true)!==bytes.length-44||
+     Math.abs((bytes.length-44)/48000-pack.duration)>.002)throw new Error("WAV/timing mismatch.");
+  return {sample:pack,blob:new Blob([bytes],{type:"audio/wav"})};
+}
+
+function chooseVoice(key){
+  resetSpeech();
+  if(voiceURL){URL.revokeObjectURL(voiceURL);voiceURL=null;}
+  const entry=voicePacks.get(key);
+  if(entry){
+    speechSample=entry.sample;
+    voiceURL=URL.createObjectURL(entry.blob);
+    audio.src=voiceURL;
+    document.getElementById("voiceNotice").textContent="Kokoro · "+speechSample.voice+" · predicted alignment";
+  }else{
+    speechSample=SPEECH_SAMPLE;
+    audio.src="voice-sample.wav";
+    document.getElementById("voiceNotice").textContent="Original Flite development voice";
+  }
+  speechEnd=speechSample.segments.at(-1).end;
+  document.getElementById("transcript").textContent="“"+speechSample.text+"”";
+  audio.load();
+  facialPose={...FACE_RIG.VISEMES.REST};
+  setPaused(false);
+}
+
+async function importVoices(files){
+  const select=document.getElementById("voiceChoice");
+  let first=null,errors=[];
+  for(const file of files){
+    try{
+      const entry=validateVoicePack(JSON.parse(await file.text()));
+      const key=entry.sample.voice;
+      if(!voicePacks.has(key)){
+        const option=document.createElement("option");
+        option.value=key;option.textContent="Kokoro · "+key;select.append(option);
+      }
+      voicePacks.set(key,entry);
+      if(first===null)first=key;
+    }catch(error){errors.push(file.name+": "+error.message);}
+  }
+  if(first!==null){select.value=first;chooseVoice(first);}
+  if(errors.length)document.getElementById("voiceNotice").textContent=errors.join(" | ");
+}
 function resetSpeech(){
   speechMode="manual";speechTime=0;manualViseme="REST";
   audio.pause();try{audio.currentTime=0;}catch{}
@@ -115,7 +188,7 @@ function updateFace(dt){
   if(speechMode!=="manual"){
     if(speechMode==="audio")speechTime=audio.currentTime;else speechTime+=dt;
     if(speechTime>=speechEnd||(speechMode==="audio"&&audio.ended)){resetSpeech();p=FACE_RIG.VISEMES.REST;label="REST";}
-    else{const sample=FACE_RIG.sample(SPEECH_SAMPLE.segments,speechTime);p=sample.pose;ph=sample.phone;label=sample.viseme;}
+    else{const sample=FACE_RIG.sample(speechSample.segments,speechTime);p=sample.pose;ph=sample.phone;label=sample.viseme;}
   }
   lastPoseTarget=p;facialPose=FACE_RIG.advance(facialPose,p,dt,intensity);
   smile+= (smileTarget-smile)*(1-Math.exp(-dt*10));
@@ -255,6 +328,11 @@ document.getElementById("intensity").addEventListener("input",e=>{
 });
 document.getElementById("smile").addEventListener("input",e=>{smileTarget=Number(e.target.value)/100;document.getElementById("smileValue").value=e.target.value+"%";if(paused){smile=smileTarget;draw();}});
 document.getElementById("blink").addEventListener("click",()=>{blinkStart=time;nextBlink=time+blinkDelay();setPaused(false);});
+document.getElementById("importVoice").addEventListener("click",()=>document.getElementById("voiceFiles").click());
+document.getElementById("voiceFiles").addEventListener("change",async e=>{
+  await importVoices(Array.from(e.target.files||[]));e.target.value="";
+});
+document.getElementById("voiceChoice").addEventListener("change",e=>chooseVoice(e.target.value));
 audio.addEventListener("ended",()=>{if(speechMode==="audio")resetSpeech();});
 resize();new ResizeObserver(resize).observe(canvas);requestAnimationFrame(frame);
 </script>
