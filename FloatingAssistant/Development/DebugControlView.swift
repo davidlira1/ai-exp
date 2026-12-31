@@ -26,11 +26,43 @@ struct DebugControlView: View {
                 HStack {
                     Button("Form Orb") { session.formOrb() }
                     Button("Form Face") { session.formFace() }
-                    Button("Speak Sample") { session.speakSample() }
+                }
+                GroupBox("Speech Test · Kokoro") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Picker("Voice", selection: $session.speechVoice) {
+                            ForEach(KokoroVoice.allCases) { voice in
+                                Text(voice.title).tag(voice)
+                            }
+                        }
+                        TextField("Enter text for the assistant to say", text: $session.speechText, axis: .vertical)
+                            .lineLimit(2...5)
+                            .textFieldStyle(.roundedBorder)
+                        HStack {
+                            Button("Speak") { session.speakText() }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(session.isGeneratingSpeech ||
+                                          session.speechText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                                          session.speechText.count > 1000)
+                            Button("Stop") { session.stopSpeech() }
+                            if session.isGeneratingSpeech {
+                                ProgressView().controlSize(.small)
+                            }
+                            Spacer()
+                            Text("\(session.speechText.count)/1000")
+                                .font(.caption)
+                                .foregroundStyle(session.speechText.count > 1000 ? Color.red : Color.secondary)
+                        }
+                        if let message = session.speechMessage {
+                            Text(message)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
                 }
                 HStack {
                     Button("Silent Preview") { session.speakSilentPreview() }
-                    Button("Stop Speech") { session.stopSpeech() }
                     Button("Blink") { session.expression.triggerBlink() }
                 }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-struct SpeechSegment: Equatable {
+struct SpeechSegment: Codable, Equatable, Sendable {
     var phone: String
     var start: Float
     var end: Float

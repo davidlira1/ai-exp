@@ -7,7 +7,7 @@ enum SpeechPlaybackMode {
     case silent
 }
 
-/// Timed viseme playback for the included speech sample. Independent of morph progress.
+/// Audio-clock-driven visemes, independent of the orb/face morph.
 @MainActor
 final class SpeechAnimationController: NSObject, AVAudioPlayerDelegate {
     var articulation: Float = 0.85
@@ -21,30 +21,48 @@ final class SpeechAnimationController: NSObject, AVAudioPlayerDelegate {
     private(set) var statusText: String = "READY"
 
     private var player: AVAudioPlayer?
-    private var lastPoseTarget: FacePose = .rest
-
-    override init() {
-        super.init()
-        if let url = Bundle.main.url(forResource: "voice-sample", withExtension: "wav") {
-            player = try? AVAudioPlayer(contentsOf: url)
-            player?.delegate = self
-            player?.prepareToPlay()
-        }
-    }
+    private var segments = SpeechSample.segments
+    private var duration = SpeechSample.duration
+    private var paused = false
 
     var isSpeaking: Bool { mode != .manual }
 
+    func playGenerated(_ pack: KokoroSpeechPack) throws {
+        resetSpeech()
+        let generatedPlayer = try AVAudioPlayer(data: pack.audioBase64)
+        guard abs(generatedPlayer.duration - pack.duration) <= 0.025 else {
+            throw KokoroSpeechError.invalidResponse
+        }
+        segments = pack.segments
+        duration = Float(pack.duration)
+        try startAudio(generatedPlayer)
+    }
+
+    // Kept for the existing deterministic renderer demo / regression sample.
     func playSample() {
-        start(mode: .audio)
+        resetSpeech()
+        segments = SpeechSample.segments
+        duration = SpeechSample.duration
+        do {
+            if let url = Bundle.main.url(forResource: "voice-sample", withExtension: "wav") {
+                try startAudio(AVAudioPlayer(contentsOf: url))
+                return
+            }
+        } catch {
+            // Retain the deterministic silent regression preview.
+        }
+        playSilentPreview()
     }
 
     func playSilentPreview() {
-        start(mode: .silent)
+        resetSpeech()
+        segments = SpeechSample.segments
+        duration = SpeechSample.duration
+        mode = .silent
+        refreshStatus()
     }
 
-    func stop() {
-        resetSpeech()
-    }
+    func stop() { resetSpeech() }
 
     func setManualViseme(_ name: String) {
         resetSpeech()
@@ -53,11 +71,12 @@ final class SpeechAnimationController: NSObject, AVAudioPlayerDelegate {
     }
 
     func setPaused(_ paused: Bool) {
-        guard mode == .audio else { return }
+        guard mode == .audio, self.paused != paused else { return }
+        self.paused = paused
         if paused {
             player?.pause()
-        } else {
-            player?.play()
+        } else if player?.play() != true {
+            resetSpeech()
         }
     }
 
@@ -65,56 +84,46 @@ final class SpeechAnimationController: NSObject, AVAudioPlayerDelegate {
         var target = FaceRig.viseme(named: manualViseme)
         currentPhone = "—"
         currentViseme = manualViseme
-
         if mode != .manual {
             if mode == .audio, let player {
                 speechTime = Float(player.currentTime)
-                if !player.isPlaying && speechTime > 0.01 && speechTime >= SpeechSample.duration - 0.02 {
-                    resetSpeech()
-                    target = .rest
-                }
             } else {
                 speechTime += deltaTime
             }
-
-            if mode != .manual {
-                if speechTime >= SpeechSample.duration {
-                    resetSpeech()
-                    target = .rest
-                } else {
-                    let sample = FaceRig.sample(segments: SpeechSample.segments, time: speechTime)
-                    target = sample.pose
-                    currentPhone = sample.phone
-                    currentViseme = sample.viseme
-                }
+            if speechTime >= duration {
+                resetSpeech()
+                target = .rest
+            } else {
+                let sample = FaceRig.sample(segments: segments, time: speechTime)
+                target = sample.pose
+                currentPhone = sample.phone
+                currentViseme = sample.viseme
             }
         }
 
-        lastPoseTarget = target
         pose = FaceRig.advance(current: pose, destination: target, dt: deltaTime, intensity: articulation)
         refreshStatus()
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        Task { @MainActor in
-            if self.mode == .audio {
-                self.resetSpeech()
-            }
+        let finishedID = ObjectIdentifier(player)
+        Task { @MainActor [weak self] in
+            // Ignore an old player's delegate callback after starting new speech.
+            guard let self, let activePlayer = self.player,
+                  ObjectIdentifier(activePlayer) == finishedID else { return }
+            self.resetSpeech()
         }
     }
 
-    private func start(mode: SpeechPlaybackMode) {
-        resetSpeech()
-        self.mode = mode
-        speechTime = 0
-        if mode == .audio {
-            player?.currentTime = 0
-            let started = player?.play() ?? false
-            if !started {
-                self.mode = .silent
-                statusText = "AUDIO UNAVAILABLE · SILENT PREVIEW"
-            }
+    private func startAudio(_ audioPlayer: AVAudioPlayer) throws {
+        player = audioPlayer
+        audioPlayer.delegate = self
+        audioPlayer.prepareToPlay()
+        guard audioPlayer.play() else {
+            resetSpeech()
+            throw KokoroSpeechError.audioPlayback
         }
+        mode = .audio
         refreshStatus()
     }
 
@@ -124,8 +133,10 @@ final class SpeechAnimationController: NSObject, AVAudioPlayerDelegate {
         manualViseme = "REST"
         currentViseme = "REST"
         currentPhone = "—"
+        paused = false
+        player?.delegate = nil
         player?.stop()
-        player?.currentTime = 0
+        player = nil
         refreshStatus()
     }
 

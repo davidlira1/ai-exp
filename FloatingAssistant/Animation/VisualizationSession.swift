@@ -11,6 +11,13 @@ final class VisualizationSession: ObservableObject {
     let assistant = AssistantStateController()
 
     @Published var headYawDegrees: Float = 0
+    @Published var speechText = SpeechSample.text
+    @Published var speechVoice: KokoroVoice = .bella
+    @Published private(set) var isGeneratingSpeech = false
+    @Published private(set) var speechMessage: String?
+
+    private let kokoro = KokoroSpeechEngine()
+    private var activeSpeechRequest: UUID?
 
     init(configuration: RenderConfiguration) {
         self.configuration = configuration
@@ -30,7 +37,50 @@ final class VisualizationSession: ObservableObject {
         shape.toggle()
     }
 
+    func speakText() {
+        let text = speechText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !isGeneratingSpeech, !text.isEmpty, text.count <= 1000 else { return }
+        let voice = speechVoice
+        let requestID = UUID()
+        activeSpeechRequest = requestID
+        isGeneratingSpeech = true
+        speechMessage = "Generating with Kokoro · " + voice.title + "…"
+        speech.stop()
+        formFace()
+        assistant.setActivity(.thinking)
+        let engine = kokoro
+        Task { @MainActor [weak self] in
+            do {
+                let pack = try await engine.synthesize(text: text, voice: voice)
+                guard let self else { return }
+                self.isGeneratingSpeech = false
+                guard self.activeSpeechRequest == requestID else {
+                    self.speechMessage = nil
+                    return
+                }
+                try self.speech.playGenerated(pack)
+                self.activeSpeechRequest = nil
+                self.speechMessage = "Kokoro · " + voice.title
+                self.configuration.isPaused = false
+                self.assistant.setActivity(.speaking)
+            } catch {
+                guard let self else { return }
+                self.isGeneratingSpeech = false
+                // Playback errors occur after the synthesis request has been
+                // accepted; cancellation, in contrast, ignores the late result.
+                if self.activeSpeechRequest == requestID {
+                    self.activeSpeechRequest = nil
+                    self.speechMessage = error.localizedDescription
+                    self.assistant.setActivity(.idle)
+                } else {
+                    self.speechMessage = nil
+                }
+            }
+        }
+    }
+
     func speakSample() {
+        stopSpeech()
         shape.formFace()
         speech.playSample()
         assistant.setActivity(.speaking)
@@ -38,6 +88,7 @@ final class VisualizationSession: ObservableObject {
     }
 
     func speakSilentPreview() {
+        stopSpeech()
         shape.formFace()
         speech.playSilentPreview()
         assistant.setActivity(.speaking)
@@ -45,8 +96,15 @@ final class VisualizationSession: ObservableObject {
     }
 
     func stopSpeech() {
+        activeSpeechRequest = nil
         speech.stop()
+        speechMessage = isGeneratingSpeech ? "Cancelled · waiting for local worker to finish" : nil
         assistant.setActivity(.idle)
+    }
+
+    func shutdownSpeechEngine() {
+        stopSpeech()
+        kokoro.shutdown()
     }
 
     func update(time: Float, deltaTime: Float) {

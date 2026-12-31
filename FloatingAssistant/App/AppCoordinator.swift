@@ -61,6 +61,7 @@ final class AppCoordinator: NSObject {
     }
 
     func stop() {
+        session.shutdownSpeechEngine()
         windowController.persistCurrentPosition()
     }
 
@@ -151,7 +152,7 @@ final class AppCoordinator: NSObject {
 
     @objc
     private func quit() {
-        windowController.persistCurrentPosition()
+        stop()
         NSApp.terminate(nil)
     }
 }

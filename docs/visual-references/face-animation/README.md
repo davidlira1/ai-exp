@@ -91,3 +91,50 @@ For production, keep the speech provider separate from the Metal renderer:
 text + voice ID -> audio + timed visemes -> playback clock -> face rig.
 Once the voice is selected and actual quality validated, a persistent local
 worker or native implementation can avoid reloading the model per utterance.
+
+## Native macOS speech testing (Bella by default)
+
+With the existing Kokoro installation in this directory, pull the latest
+commit and rebuild/run the Xcode app. Open the menu bar circle's **Development
+Controls**. Under **Speech Test · Kokoro**, choose a voice, enter up to 1,000
+characters of English text, and press **Speak**. Bella is the default; the face
+forms automatically, and speech plays using the generated audio's clock.
+**Stop** cancels playback or ignores an in-progress generation result.
+
+The Swift app starts a persistent Python subprocess on the first request
+(using this checkout's `.venv-kokoro/bin/python` and `generate-kokoro.py --serve`).
+It keeps the acoustic model in memory for subsequent requests. Requests and
+responses are private JSON lines over stdin/stdout; no local HTTP server,
+cloud TTS API, or new installation is required if the audition already works.
+Inference runs off the main/rendering thread. First speech may take longer
+while Kokoro loads. The existing **Silent Preview** still uses the original
+deterministic timing sample for renderer testing. Model-predicted timings
+remain approximate; real lip-sync quality should be checked by ear and eye.
+
+For a fresh environment on a recent PyTorch release, if spaCy fails with
+`AttributeError: module 'torch.jit' has no attribute 'script'`, remove the
+unused curated-transformer plugin from the Kokoro virtual environment:
+
+```bash
+source .venv-kokoro/bin/activate
+python -m pip uninstall -y spacy-curated-transformers
+python -c "import spacy; spacy.load('en_core_web_sm'); print('spaCy OK')"
+```
+
+The development app automatically searches the source checkout and
+`~/Documents/ai/docs/visual-references/face-animation` for the local venv.
+If the project is elsewhere, set the Xcode Run scheme environment variable
+`FLOATING_ASSISTANT_KOKORO_DIR` to the absolute path of this directory.
+Diagnostics from the worker are printed in the Xcode console. If the worker
+crashes, the next request starts a new one. On Stop during synthesis, the
+already-running inference finishes in the background before the next Speak
+request can start. No output audio or user text is written to disk by the
+worker.
+
+To exercise the worker protocol without downloading the acoustic model:
+```bash
+python verify-kokoro-worker.py
+```
+This uses a fake inference backend solely for testing the protocol, not for
+speech generation in the app. The normal worker always uses the actual Kokoro
+model. Native XCTest validation is in `FloatingAssistantTests/KokoroSpeechPackTests.swift`.

@@ -5,6 +5,9 @@ import base64
 import io
 import json
 import math
+import os
+import sys
+import traceback
 from pathlib import Path
 import re
 import wave
@@ -100,7 +103,7 @@ def wav_bytes(pcm):
         return buffer.getvalue()
 
 
-def generate(pipeline, voice, text, speed, out):
+def build_pack(pipeline, voice, text, speed):
     import numpy as np
 
     segments, chunks = [], []
@@ -123,9 +126,63 @@ def generate(pipeline, voice, text, speed, out):
             "text": text, "timing": "model-predicted, approximate",
             "duration": offset, "segments": segments,
             "audioBase64": base64.b64encode(wav).decode("ascii")}
+    return pack, wav
+
+
+def generate(pipeline, voice, text, speed, out):
+    pack, wav = build_pack(pipeline, voice, text, speed)
     (out / f"{voice}.wav").write_bytes(wav)
     (out / f"{voice}.voice.json").write_text(json.dumps(pack, ensure_ascii=False), encoding="utf-8")
-    print(f"{voice}: {offset:.2f} s | {len(segments)} segments | {out / (voice + '.voice.json')}")
+    print(f"{voice}: {pack['duration']:.2f} s | {len(pack['segments'])} segments | {out / (voice + '.voice.json')}")
+
+
+def speech_request(request, pipelines, device):
+    """Handle a single request; cache the loaded models between requests."""
+    if not isinstance(request, dict):
+        raise ValueError("Expected a JSON request object")
+    voice = request.get("voice", "af_bella")
+    text = request.get("text")
+    speed = float(request.get("speed", 0.95))
+    if voice not in VOICES:
+        raise ValueError("Choose a supported voice")
+    if not isinstance(text, str) or not text.strip() or len(text) > 1000:
+        raise ValueError("Enter between 1 and 1000 characters")
+    if not math.isfinite(speed) or not 0.5 <= speed <= 2:
+        raise ValueError("Invalid speed")
+    lang = voice[0]
+    if lang not in pipelines:
+        from kokoro import KPipeline
+        model = next(iter(pipelines.values())).model if pipelines else True
+        pipelines[lang] = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M",
+                                    device=device, model=model)
+    pack, _ = build_pack(pipelines[lang], voice, text, speed)
+    return pack
+
+
+def serve(device):
+    """Private stdio JSON-lines protocol; no server, files or network listener."""
+    # Reserve stdout for protocol replies, including when libraries spawn
+    # subprocesses which print status messages during initialization.
+    with os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", buffering=1) as protocol:
+        os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+        pipelines = {}
+        for line in sys.stdin:
+            request_id = None
+            try:
+                request = json.loads(line)
+                if not isinstance(request, dict):
+                    raise ValueError("Expected a JSON request object")
+                request_id = request.get("id")
+                pack = speech_request(request, pipelines, device)
+                response = {"id": request_id, "pack": pack}
+            except Exception as error:
+                traceback.print_exc(file=sys.stderr)
+                response = {"id": request_id, "error": str(error)}
+            try:
+                protocol.write(json.dumps(response, ensure_ascii=False) + "\n")
+                protocol.flush()
+            except BrokenPipeError:
+                return
 
 
 def self_test():
@@ -151,9 +208,13 @@ def main():
     parser.add_argument("--device", choices=("cpu", "mps"), default="cpu")
     parser.add_argument("--out", type=Path, default=Path(__file__).parent / "kokoro-generated")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--serve", action="store_true", help="Serve JSON-line synthesis requests over stdin/stdout")
     args = parser.parse_args()
     if args.self_test:
         self_test()
+        return
+    if args.serve:
+        serve(args.device)
         return
     if not args.text.strip() or not 0.5 <= args.speed <= 2:
         parser.error("Provide nonempty text and a speed between 0.5 and 2")
