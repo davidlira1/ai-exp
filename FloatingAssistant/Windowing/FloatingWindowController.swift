@@ -5,6 +5,9 @@ import SwiftUI
 final class FloatingWindowController: NSObject, NSWindowDelegate {
     let panel: FloatingPanel
     let interactionController: OrbInteractionController
+    let configuration: RenderConfiguration
+    let session: VisualizationSession
+    let metalView: MetalParticleView
 
     private let positionStore: WindowPositionStore
     private let containerView: OrbContainerView
@@ -20,10 +23,14 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
 
     init(
         positionStore: WindowPositionStore = WindowPositionStore(),
-        interactionController: OrbInteractionController = OrbInteractionController()
+        interactionController: OrbInteractionController = OrbInteractionController(),
+        configuration: RenderConfiguration = RenderConfiguration(),
+        session: VisualizationSession
     ) {
         self.positionStore = positionStore
         self.interactionController = interactionController
+        self.configuration = configuration
+        self.session = session
 
         let size = WindowMetrics.renderingSurfaceSize
         let panel = FloatingPanel(contentRect: NSRect(origin: .zero, size: size))
@@ -35,17 +42,17 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
         )
         self.containerView = container
 
+        let metalView = MetalParticleView(frame: container.bounds, configuration: configuration, session: session)
+        metalView.autoresizingMask = [.width, .height]
+        container.addSubview(metalView)
+        self.metalView = metalView
+
         super.init()
 
         interactionController.attach(to: panel)
         interactionController.onDragEnded = { [weak self] in
             self?.persistCurrentPosition()
         }
-
-        let hostingView = TransparentHostingView(rootView: PlaceholderOrbView())
-        hostingView.frame = container.bounds
-        hostingView.autoresizingMask = [.width, .height]
-        container.addSubview(hostingView)
 
         panel.contentView = container
         panel.delegate = self
@@ -56,11 +63,13 @@ final class FloatingWindowController: NSObject, NSWindowDelegate {
     }
 
     func show() {
+        metalView.setRenderingPaused(false)
         panel.orderFrontRegardless()
     }
 
     func hide() {
         persistCurrentPosition()
+        metalView.setRenderingPaused(true)
         panel.orderOut(nil)
     }
 

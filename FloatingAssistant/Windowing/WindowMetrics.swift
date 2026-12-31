@@ -6,7 +6,8 @@ import Foundation
 /// particle drift, and later shape changes have room to draw.
 enum WindowMetrics {
     static let orbDiameter: CGFloat = 150
-    static let renderingSurfaceSize = CGSize(width: 280, height: 280)
+    /// Larger than the idle orb so the holographic face can form without clipping.
+    static let renderingSurfaceSize = CGSize(width: 360, height: 400)
     static let screenMargin: CGFloat = 36
     static let minimumVisibleLength: CGFloat = 48
     static let dragThreshold: CGFloat = 4

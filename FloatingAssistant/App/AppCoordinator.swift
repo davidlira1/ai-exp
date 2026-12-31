@@ -5,14 +5,26 @@ import SwiftUI
 final class AppCoordinator: NSObject {
     private let windowController: FloatingWindowController
     private let interactionController: OrbInteractionController
+    private let configuration: RenderConfiguration
+    private let session: VisualizationSession
     private var statusItem: NSStatusItem?
     private var debugWindow: NSWindow?
+    private var debugViewModel: DebugViewModel?
     private var hasStarted = false
+    private var demoTasks: [Task<Void, Never>] = []
 
     override init() {
         let interactionController = OrbInteractionController()
+        let configuration = RenderConfiguration()
+        let session = VisualizationSession(configuration: configuration)
         self.interactionController = interactionController
-        self.windowController = FloatingWindowController(interactionController: interactionController)
+        self.configuration = configuration
+        self.session = session
+        self.windowController = FloatingWindowController(
+            interactionController: interactionController,
+            configuration: configuration,
+            session: session
+        )
         super.init()
 
         interactionController.contextMenuProvider = { [weak self] in
@@ -21,8 +33,8 @@ final class AppCoordinator: NSObject {
         interactionController.onSingleClick = {
             // Visualization-state clicks arrive in a later milestone.
         }
-        interactionController.onDoubleClick = {
-            // Shape morphing arrives in a later milestone.
+        interactionController.onDoubleClick = { [weak self] in
+            self?.session.toggleShape()
         }
     }
 
@@ -33,6 +45,19 @@ final class AppCoordinator: NSObject {
             hasStarted = true
         }
         windowController.show()
+        startDemoIfRequested()
+    }
+
+    private func startDemoIfRequested() {
+        guard ProcessInfo.processInfo.environment["FLOATING_ASSISTANT_DEMO"] == "cycle" else { return }
+        demoTasks.append(Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(800))
+            session.formFace()
+            try? await Task.sleep(for: .milliseconds(1600))
+            session.speakSample()
+            try? await Task.sleep(for: .milliseconds(4200))
+            session.formOrb()
+        })
     }
 
     func stop() {
@@ -101,7 +126,16 @@ final class AppCoordinator: NSObject {
             )
             window.title = "Development Controls"
             window.isReleasedWhenClosed = false
-            window.contentView = NSHostingView(rootView: DebugPlaceholderView())
+            let viewModel = DebugViewModel(
+                configuration: configuration,
+                renderer: windowController.metalView.renderer,
+                session: session
+            )
+            debugViewModel = viewModel
+            window.contentView = NSHostingView(
+                rootView: DebugControlView(viewModel: viewModel, configuration: configuration, session: session)
+            )
+            window.setContentSize(NSSize(width: 440, height: 860))
             window.center()
             debugWindow = window
         }
