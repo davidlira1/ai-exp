@@ -51,6 +51,7 @@ button:hover,select:hover{border-color:#73d8ff}.primary{background:#16475f;borde
       </select>
     </div>
   </div>
+  <div class="slider"><label for="intensity"><span>Articulation</span><output id="intensityValue">85%</output></label><input type="range" id="intensity" min="45" max="115" value="85"></div>
   <div class="slider"><label for="smile"><span>Smile</span><output id="smileValue">0%</output></label><input type="range" id="smile" min="0" max="100" value="0"></div>
   <div class="slider"><label for="progress"><span>Shape transition</span><output id="progressValue">100%</output></label><input type="range" id="progress" min="0" max="1000" value="1000"></div>
   <div class="slider"><label for="yaw"><span>Head angle</span><output id="yawValue">0°</output></label><input type="range" id="yaw" min="-20" max="20" step="1" value="0"></div>
@@ -86,7 +87,7 @@ for(const reserve of FACE_RIG.reserves())particles.push({id:particles.length,pri
   azimuth:rnd()*TAU,z:rnd()*2-1,size:rnd(),color:rnd(),reserve});
 const audio=document.getElementById("voice");
 let speechMode="manual",speechTime=0,manualViseme="REST";
-let facialPose={...FACE_RIG.VISEMES.REST},smile=0,smileTarget=0;
+let facialPose={...FACE_RIG.VISEMES.REST},lastPoseTarget=FACE_RIG.VISEMES.REST,smile=0,smileTarget=0,intensity=.85;
 let blinkStart=-1,nextBlink=2.3,blink=0,blinkSeed=1441;
 function blinkDelay(){blinkSeed=blinkSeed*16807%2147483647;return 2.1+3.8*(blinkSeed/2147483647);}
 const speechEnd=SPEECH_SAMPLE.segments.at(-1).end;
@@ -116,8 +117,7 @@ function updateFace(dt){
     if(speechTime>=speechEnd||(speechMode==="audio"&&audio.ended)){resetSpeech();p=FACE_RIG.VISEMES.REST;label="REST";}
     else{const sample=FACE_RIG.sample(SPEECH_SAMPLE.segments,speechTime);p=sample.pose;ph=sample.phone;label=sample.viseme;}
   }
-  const rate=1-Math.exp(-dt*32);
-  facialPose=FACE_RIG.blend(facialPose,p,rate);
+  lastPoseTarget=p;facialPose=FACE_RIG.advance(facialPose,p,dt,intensity);
   smile+= (smileTarget-smile)*(1-Math.exp(-dt*10));
   document.getElementById("phoneStatus").textContent=ph==="—"?label:ph.toUpperCase()+" → "+label;
   document.getElementById("speechStatus").textContent=speechMode==="manual"?"READY":(speechMode==="audio"?"SPEAKING ":"SILENT ")+speechTime.toFixed(2)+" s";
@@ -249,6 +249,10 @@ document.getElementById("playSpeech").addEventListener("click",()=>startSpeech("
 document.getElementById("silentSpeech").addEventListener("click",()=>startSpeech("silent"));
 document.getElementById("stopSpeech").addEventListener("click",()=>{resetSpeech();setPaused(false);});
 document.getElementById("viseme").addEventListener("change",e=>{const chosen=e.target.value;resetSpeech();manualViseme=chosen;e.target.value=chosen;target=1;setPaused(false);});
+document.getElementById("intensity").addEventListener("input",e=>{
+  intensity=Number(e.target.value)/100;document.getElementById("intensityValue").value=e.target.value+"%";
+  if(paused){facialPose=FACE_RIG.advance(facialPose,lastPoseTarget,1,intensity);draw();}
+});
 document.getElementById("smile").addEventListener("input",e=>{smileTarget=Number(e.target.value)/100;document.getElementById("smileValue").value=e.target.value+"%";if(paused){smile=smileTarget;draw();}});
 document.getElementById("blink").addEventListener("click",()=>{blinkStart=time;nextBlink=time+blinkDelay();setPaused(false);});
 audio.addEventListener("ended",()=>{if(speechMode==="audio")resetSpeech();});

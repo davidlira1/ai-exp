@@ -22,6 +22,8 @@ for(let i=0;i<sample.segments.length;i++){
     assert(Math.abs(before-after)<.005,"pose jump at "+s.phone);
   }
 }
+const diphthong=sample.segments.find(s=>s.phone==="ow"),beforeVowel=api.sample(sample.segments,diphthong.start+(diphthong.end-diphthong.start)*.25).pose,afterVowel=api.sample(sample.segments,diphthong.start+(diphthong.end-diphthong.start)*.75).pose;
+assert(afterVowel.round>beforeVowel.round,"diphthong should change shape within a phone");
 const wav=fs.readFileSync(path.join(__dirname,"voice-sample.wav"));
 assert.equal(wav.toString("ascii",0,4),"RIFF");assert.equal(wav.toString("ascii",8,12),"WAVE");
 let format,data;
@@ -30,7 +32,13 @@ assert(format&&data);
 assert(Math.abs(data/format.bytesPerSecond-sample.segments.at(-1).end)<.02,"sample and timestamps differ");
 const upper=api.weights([0,.30,.3,.5]),lower=api.weights([0,.33,.3,.5]);
 const a=api.vertex(upper,api.VISEMES.AA,0,0),b=api.vertex(lower,api.VISEMES.AA,0,0);
-assert(b.y-a.y>.10,"A mouth does not open sufficiently");
+assert(b.y-a.y>.065&&b.y-a.y<.105,"A mouth should have a restrained, visible opening");
+const apertureCenter=api.vertex(api.weights([0,.313,.3,.5]),api.VISEMES.AA,0,0);
+assert(apertureCenter.alpha<.3,"open aperture should reveal empty interior");
+for(const tooth of api.reserves().filter(r=>r.kind==="tooth"))for(const p of Object.values(api.VISEMES))assert.equal(api.reserveVertex(tooth,p,0,0).alpha,0,"artificial tooth strip must be dormant");
+const first=api.advance(api.VISEMES.REST,api.VISEMES.AA,1/60,.85);
+assert(first.jaw>0&&first.jaw<api.VISEMES.AA.jaw*.3,"jaw should respond smoothly");
+
 const c=api.vertex(upper,api.VISEMES.MBP,0,0),d=api.vertex(lower,api.VISEMES.MBP,0,0);
 assert(d.y-c.y<.04,"closed lips unexpectedly open");
 assert.equal(api.blinkEnvelope(0),0);assert.equal(api.blinkEnvelope(.09),1);assert.equal(api.blinkEnvelope(.255),0);
